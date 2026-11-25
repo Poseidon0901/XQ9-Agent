@@ -140,9 +140,9 @@ def _search_ddgs(query: str, console: Console):
     is_zh = has_chinese(query)
 
     candidates = [
-        ("bing", "zh-tw" if is_zh else "en-US"),
-        ("brave", "zh-tw" if is_zh else "en-US"),
-        ("duckduckgo", "tw-tzh" if is_zh else "en-US"),
+        ("bing", "zh-tw" if is_zh else "us-en"),
+        ("brave", "zh-tw" if is_zh else "us-en"),
+        ("duckduckgo", "tw-tzh" if is_zh else "us-en"),
     ]
 
     last_error = None
