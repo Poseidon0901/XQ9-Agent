@@ -12,15 +12,15 @@ An AI-powered agent interface built with Python that leverages tool calling to p
 
 ## ✨ Features
 
-- **🌐 Resilient Web Search** – Search the internet using DuckDuckGo (`ddgs`) with multi-backend rotation (`bing`, `brave`, `duckduckgo`), automatic retries, language-aware region settings (`zh-tw` / `en-US`), and Wikipedia API fallback.
-- **📖 URL Reading & Anti-Bot Protection** – Extract and clean text content from webpages using `curl_cffi` and `BeautifulSoup`, featuring heuristic scoring to detect domain parking, for-sale landers, and anti-bot challenges.
+- **🌐 Resilient Web Search** – Search the internet using DuckDuckGo (`ddgs`) with multi-backend rotation (`bing`, `brave`, `duckduckgo`), automatic retries, suspicious URL filtering, language-aware region settings (`zh-tw` / `tw-tzh` / `us-en`), and Wikipedia API fallback.
+- **📖 URL Reading & Anti-Bot Protection** – Fetch webpages with `curl_cffi` and extract main text content using `trafilatura` (with `BeautifulSoup` fallback), featuring heuristic scoring to detect domain parking, for-sale landers, and anti-bot challenges.
 - **🔗 Automatic URL Detection** – Automatically identifies URLs inside user prompts and stages them into the current search results list for instant reading.
 - **🐍 Local Python Execution** – Safely execute Python code directly via a local subprocess (`python -c "code"`) with configurable execution timeouts (1–300s).
 - **🧠 Persistent Memory** – Store, retrieve, update, and delete memories across all conversations using a local SQLite database (`memories.db`).
 - **📁 File Management** – Create, read, update, delete, and list files inside the dedicated workspace (`agent_workspace/`) or custom paths.
 - **🌍 Multilingual Support** – Automatically detects language in user inputs and dynamically switches between Traditional Chinese (`zh_tw`) and English (`en_us`) system prompts (with tool and no-tool variants).
-- **🛠️ Rich CLI Interface** – Beautiful terminal interface powered by Rich, featuring streaming Markdown rendering, live reasoning/thinking blocks, and colored execution logs.
-- **📊 Comprehensive Logging** – All searches, URL fetches, and tool outputs are recorded in the `logs/` directory, managed via a singleton `LogManager` and interactive `/log` commands.
+- **🛠️ Rich CLI Interface** – Beautiful terminal interface powered by Rich, featuring streaming Markdown rendering, live reasoning/thinking blocks, runtime model switching, and colored execution logs.
+- **📊 Comprehensive Logging** – All web searches and URL fetches are recorded in the `logs/` directory, managed via a singleton `LogManager` and interactive `/log` commands.
 
 ## 🚀 Quick Start
 
@@ -58,10 +58,10 @@ An AI-powered agent interface built with Python that leverages tool calling to p
    ```env
    OPENAI_API_KEY=your_api_key_here
    OPENAI_API_URL=https://api.openai.com/v1
-   MODEL=gpt-6-luna
+   DEFAULT_MODEL=gpt-6-luna
    ```
 
-   > **Note**: If `OPENAI_API_KEY` is omitted or empty, it automatically defaults to `"placeholder"` (convenient for local LLM servers like Ollama or vLLM that do not require an API key). The API endpoint must support OpenAI-compatible tool calling (function calling).
+   > **Note**: If `OPENAI_API_KEY` is omitted or empty, it automatically defaults to `"key_placeholder"` (convenient for local LLM servers like Ollama or vLLM that do not require an API key). If `DEFAULT_MODEL` is omitted or empty, it defaults to `"model_placeholder"`. The API endpoint must support OpenAI-compatible tool calling (function calling).
 
 ## 🎮 Usage
 
@@ -73,7 +73,7 @@ Start the agent:
 python agent.py
 ```
 
-Upon launch, the application displays configured connection parameters (`API_URL`, `MODEL`, and masked `API_KEY`) and starts the interactive CLI session.
+Upon launch, the application displays configured connection parameters (`API_URL`, `DEFAULT_MODEL`, and masked `API_KEY`) and starts the interactive CLI session.
 
 ### Interactive CLI Commands
 
@@ -84,6 +84,9 @@ Upon launch, the application displays configured connection parameters (`API_URL
 | `/log list [limit]` | List recent log files (default: 10, max: 200) with file size and modification timestamps |
 | `/log delete <filename>` | Delete a single specified log file |
 | `/log clear_all` | Delete all log files (prompts for confirmation; automatically re-creates active session log files) |
+| `/model list` | List available models from the configured API endpoint |
+| `/model get` | Display the currently active model |
+| `/model set <model_name>` | Switch the active model at runtime (validates against `/model list` when available) |
 | `/set system_prompt <enable\|disable>` | Enable or disable the system prompt (alias: `/set prompt ...`) |
 | `/set tools <enable\|disable>` | Enable or disable tool calling (dynamically switches between tools and no-tools prompt variants) |
 
@@ -147,7 +150,7 @@ XQ9-Agent/
 ├── .env.example                        # Example environment variables
 ├── core/                               # Core application infrastructure
 │   ├── __init__.py
-│   ├── commands.py                     # CLI slash command handling (/clear, /log, /set, /exit)
+│   ├── commands.py                     # CLI slash command handling (/clear, /log, /model, /set, /exit)
 │   ├── config.py                       # Core configuration & environment variables
 │   ├── logs.py                         # LogManager singleton & session log file handling
 │   └── text_utils.py                   # Language & Chinese character detection
@@ -219,9 +222,9 @@ The `manage_files` tool provides local file management. By default, files are st
 
 | Variable | Description | Default / Example |
 |----------|-------------|-------------------|
-| `OPENAI_API_KEY` | API authentication key | `your_api_key_here` (defaults to `"placeholder"` if empty) |
+| `OPENAI_API_KEY` | API authentication key | `your_api_key_here` (defaults to `"key_placeholder"` if empty) |
 | `OPENAI_API_URL` | API endpoint URL | `https://api.openai.com/v1` |
-| `MODEL` | The model identifier | `gpt-6-luna` |
+| `DEFAULT_MODEL` | The default model identifier | `gpt-6-luna` (defaults to `"model_placeholder"` if empty) |
 
 ### Core Settings (`core/config.py`)
 
@@ -271,12 +274,13 @@ This project is open source and available under the [MIT License](LICENSE).
 
 - [Rich](https://github.com/Textualize/rich) for beautiful terminal output and live rendering
 - [DuckDuckGo Search (`ddgs`)](https://github.com/deedy5/duckduckgo_search) for web search capabilities
-- [curl_cffi](https://github.com/lexiforest/curl_cffi) & [Beautiful Soup](https://www.crummy.com/software/BeautifulSoup/) for robust web fetching and parsing
+- [Trafilatura](https://github.com/adbar/trafilatura) for main HTML text extraction
+- [curl_cffi](https://github.com/lexiforest/curl_cffi) & [Beautiful Soup](https://www.crummy.com/software/BeautifulSoup/) for robust web fetching, HTML redirect parsing, and fallback extraction
 
 ## ❓ FAQ
 
 **Q: Can I use this with a local LLM (Ollama, vLLM, LM Studio)?**  
-A: Yes! As long as the API endpoint supports OpenAI-compatible function calling. You can leave `OPENAI_API_KEY` blank or unset (it will fallback to `"placeholder"`) and point `OPENAI_API_URL` to your local endpoint (e.g., `http://localhost:11434/v1`).
+A: Yes! As long as the API endpoint supports OpenAI-compatible function calling. You can leave `OPENAI_API_KEY` blank or unset (it will fallback to `"key_placeholder"`) and point `OPENAI_API_URL` to your local endpoint (e.g., `http://localhost:11434/v1`).
 
 **Q: Does this work across Windows, macOS, and Linux?**  
 A: Yes! The agent includes UTF-8 stream reconfigurations for Windows consoles and cross-platform path handling for all operating systems.
