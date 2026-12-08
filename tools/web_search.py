@@ -147,8 +147,8 @@ def _search_ddgs(query: str, console: Console):
 
     last_error = None
     for backend, region in candidates:
-        results = []
         for _attempt in range(2):
+            results = []
             try:
                 with DDGS() as ddgs:
                     raw_results = ddgs.text(
@@ -160,11 +160,18 @@ def _search_ddgs(query: str, console: Console):
                     )
 
                     for item in raw_results:
+                        title = item.get("title", "")
+                        snippet = item.get("body", "No description available")
+                        url = normalize_url(item.get("href", ""))
+
+                        if is_suspicious_result(title, snippet, url):
+                            continue
+
                         results.append(
                             {
-                                "title": item.get("title", ""),
-                                "snippet": item.get("body", "No description available"),
-                                "url": item.get("href", ""),
+                                "title": title,
+                                "snippet": snippet,
+                                "url": url,
                             }
                         )
 
@@ -175,6 +182,7 @@ def _search_ddgs(query: str, console: Console):
                         "_raw_data": {"source": "ddgs", "backend": backend, "region": region},
                     }
 
+                console.print(f"[dim]  ddgs ({backend}) returned only invalid/suspicious URLs, retrying...[/dim]")
                 time.sleep(0.5)
 
             except Exception as e:
@@ -182,8 +190,6 @@ def _search_ddgs(query: str, console: Console):
                 console.print(f"[dim]  ddgs ({backend}) failed: {e!s}[/dim]")
                 time.sleep(1)
                 continue
-
-        continue
 
     raise ValueError(f"Search failed across all ddgs backends. Last error: {last_error}")
 
