@@ -3,6 +3,7 @@ import re
 import urllib.parse
 from datetime import datetime
 
+import trafilatura
 from bs4 import BeautifulSoup
 from curl_cffi import requests
 from rich.console import Console
@@ -319,13 +320,31 @@ def _log(url: str, result: dict) -> None:
     log_manager.write_log(MODULE_NAME, "\n".join(lines) + "\n")
 
 
-def extract_text_from_html(html_content: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
+def _extract_text_with_bs4(html_content: str) -> str:
     soup = BeautifulSoup(html_content, "html.parser")
     for element in soup(["script", "style", "nav", "header", "footer", "aside"]):
         element.decompose()
     text = soup.get_text(separator="\n", strip=True)
     lines = [line.strip() for line in text.split("\n") if line.strip()]
-    text = "\n".join(lines)
+    return "\n".join(lines)
+
+
+def extract_text_from_html(html_content: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
+    if not html_content or not html_content.strip():
+        return ""
+
+    text: str | None
+    try:
+        text = trafilatura.extract(html_content)
+    except Exception:
+        text = None
+
+    if text and text.strip():
+        lines = [line.strip() for line in text.split("\n") if line.strip()]
+        text = "\n".join(lines)
+    else:
+        text = _extract_text_with_bs4(html_content)
+
     if len(text) > max_chars:
         text = text[:max_chars] + "...\n[Content truncated]"
     return text
