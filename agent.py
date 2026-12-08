@@ -10,7 +10,7 @@ from rich.live import Live
 from rich.markdown import Markdown
 
 from core.commands import CommandHandler, CommandResult
-from core.config import CONSOLE_REFRESH_RATE, MODEL, OPENAI_API_KEY, OPENAI_API_URL
+from core.config import CONSOLE_REFRESH_RATE, DEFAULT_MODEL, OPENAI_API_KEY, OPENAI_API_URL
 from core.logs import get_log_manager
 from core.text_utils import has_chinese
 from tools import TOOLS
@@ -33,6 +33,8 @@ class App:
         self.console = Console()
 
         self.client = OpenAI(base_url=OPENAI_API_URL, api_key=OPENAI_API_KEY)
+
+        self.current_model = DEFAULT_MODEL
 
         self.last_search_results = []
         self.last_search_query = ""
@@ -140,7 +142,7 @@ class App:
 
                 while True:
                     kwargs = {
-                        "model": MODEL,
+                        "model": self.current_model,
                         "messages": self.messages,
                     }
 
@@ -292,8 +294,8 @@ class App:
 if __name__ == "__main__":
     if OPENAI_API_URL:
         print("API_URL =", repr(OPENAI_API_URL))
-    if MODEL:
-        print("MODEL =", repr(MODEL))
+    if DEFAULT_MODEL:
+        print("DEFAULT_MODEL =", repr(DEFAULT_MODEL))
     if OPENAI_API_KEY:
         print(f"API_KEY = {f'{OPENAI_API_KEY[:10]}...' if len(OPENAI_API_KEY) > 10 else '***'}")
     app = App()

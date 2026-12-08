@@ -110,6 +110,102 @@ class CommandHandler:
         )
         return CommandResult.CONTINUE
 
+    def cmd_model(self, args: list[str]) -> CommandResult:
+        console = self.app_instance.console
+        usage = "/model <set|get|list> [model_name]"
+
+        if not args:
+            console.print(f"[red]Missing operation. Usage: {usage}[/red]")
+            return CommandResult.CONTINUE
+
+        operation = args[0].lower()
+
+        if operation == "set":
+            if len(args) < 2:
+                console.print(f"[red]Missing model name. Usage: {usage}[/red]")
+                return CommandResult.CONTINUE
+            return self._set_model(args[1])
+
+        if operation == "get":
+            current_model = self._get_current_model()
+            console.print(f"[green]Current model: {current_model}[/green]")
+            return CommandResult.CONTINUE
+
+        if operation == "list":
+            available_models = self._get_avaliable_models()
+            if not available_models:
+                console.print("[dim]No available models found.[/dim]")
+                return CommandResult.CONTINUE
+            console.print("[bold]Available models:[/bold]")
+            for model in available_models:
+                console.print(f"  [cyan]{model}[/cyan]")
+            return CommandResult.CONTINUE
+
+        console.print(
+            f"[red]Unknown model operation: '{operation}'. Available: set, get, list[/red]"
+        )
+        return CommandResult.CONTINUE
+
+    def _set_model(self, model_name: str) -> CommandResult:
+        app = self.app_instance
+        console = app.console
+
+        model_name = model_name.strip()
+        if not model_name:
+            console.print("[red]Model name cannot be empty.[/red]")
+            return CommandResult.CONTINUE
+
+        available_models = self._get_avaliable_models()
+        if not available_models:
+            console.print(
+                f"[yellow]Warning: No available models found; setting model to '{model_name}' without validation.[/yellow]"
+            )
+        elif model_name not in available_models:
+            console.print(
+                f"[red]Model '{model_name}' is not available. Use '/model list' to see available models.[/red]"
+            )
+            return CommandResult.CONTINUE
+
+        app.current_model = model_name
+        console.print(f"[green]Model set to: {model_name}[/green]")
+        return CommandResult.CONTINUE
+
+    def _get_avaliable_models(self) -> list[str]:
+        app = self.app_instance
+        if not hasattr(app.client, "models"):
+            return []
+
+        try:
+            response = app.client.models.list()
+        except Exception as e:
+            app.console.print(f"[red]Failed to fetch models: {e}[/red]")
+            return []
+
+        items = (
+            response.get("data", [])
+            if isinstance(response, dict)
+            else getattr(response, "data", response)
+        )
+        if not items:
+            return []
+
+        models: list[str] = []
+        for item in items:
+            if isinstance(item, dict):
+                model_id = item.get("id")
+            elif isinstance(item, str):
+                model_id = item
+            else:
+                model_id = getattr(item, "id", None)
+
+            if model_id:
+                models.append(model_id)
+
+        return models
+
+    def _get_current_model(self) -> str:
+        return self.app_instance.current_model
+
     def _infer_is_chinese(self) -> bool:
         app = self.app_instance
 
@@ -218,6 +314,8 @@ class CommandHandler:
                 return self.cmd_log(args)
             case "set":
                 return self.cmd_set(args)
+            case "model":
+                return self.cmd_model(args)
             case _:
                 self.app_instance.console.print(f"[red]Unknown command: /{command}[/red]")
                 return CommandResult.CONTINUE
