@@ -150,6 +150,7 @@ JS_REDIRECT_PATTERNS = [
 
 MODULE_NAME = "open_url"
 DEFAULT_MAX_CHARS = 15000
+TRUNCATION_SUFFIX = "\n\n... [Content truncated]"
 
 log_manager = get_log_manager()
 
@@ -329,7 +330,15 @@ def _extract_text_with_bs4(html_content: str) -> str:
     return "\n".join(lines)
 
 
-def extract_text_from_html(html_content: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
+def _truncate_text(text: str, max_chars: int) -> str:
+    if len(text) <= max_chars:
+        return text
+    return text[:max_chars] + TRUNCATION_SUFFIX
+
+
+def extract_text_from_html(
+    html_content: str, max_chars: int | None = DEFAULT_MAX_CHARS
+) -> str:
     if not html_content or not html_content.strip():
         return ""
 
@@ -345,8 +354,8 @@ def extract_text_from_html(html_content: str, max_chars: int = DEFAULT_MAX_CHARS
     else:
         text = _extract_text_with_bs4(html_content)
 
-    if len(text) > max_chars:
-        text = text[:max_chars] + "...\n[Content truncated]"
+    if max_chars is not None:
+        text = _truncate_text(text, max_chars)
     return text
 
 
@@ -476,7 +485,7 @@ def open_url(
 
         soup = BeautifulSoup(response.text, "html.parser")
         title = soup.title.string if soup.title else ""
-        clean_text = extract_text_from_html(response.text, max_chars=max_chars)
+        clean_text = extract_text_from_html(response.text, max_chars=None)
 
         suspicious_score, score_details = calculate_suspicious_score(
             title=title or "",
@@ -523,12 +532,11 @@ def open_url(
             try:
                 text = json.dumps(response.json(), ensure_ascii=False, indent=2)
             except Exception:
-                text = response.text[:max_chars]
+                text = response.text
         else:
-            text = response.text[:max_chars]
+            text = response.text
 
-        if len(text) > max_chars:
-            text = text[:max_chars] + "\n\n... [Content truncated]"
+        text = _truncate_text(text, max_chars)
 
         result = {
             "url": original_url,
