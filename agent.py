@@ -233,12 +233,14 @@ class App:
                     self.console.print("\n")
 
                     if not tool_calls_dict:
-                        self.messages.append(
-                            {
-                                "role": "assistant",
-                                "content": full_content,
-                            }
-                        )
+                        assistant_msg = {
+                            "role": "assistant",
+                            "content": full_content or "",
+                        }
+                        if reasoning_content:
+                            assistant_msg["reasoning_content"] = reasoning_content
+
+                        self.messages.append(assistant_msg)
                         break
 
                     formatted_tool_calls = [
@@ -253,13 +255,15 @@ class App:
                         for tool_data in tool_calls_dict.values()
                     ]
 
-                    self.messages.append(
-                        {
-                            "role": "assistant",
-                            "content": full_content or "",
-                            "tool_calls": formatted_tool_calls,
-                        }
-                    )
+                    assistant_msg = {
+                        "role": "assistant",
+                        "content": full_content or "",
+                        "tool_calls": formatted_tool_calls,
+                    }
+                    if reasoning_content:
+                        assistant_msg["reasoning_content"] = reasoning_content
+
+                    self.messages.append(assistant_msg)
 
                     for tool_call in formatted_tool_calls:
                         tool_id = tool_call["id"]
