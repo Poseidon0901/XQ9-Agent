@@ -142,11 +142,24 @@ CHALLENGE_MARKERS = (
 )
 
 JS_REDIRECT_PATTERNS = [
-    r'window\.location(?:\.href)?\s*=\s*[\'"]([^\'"]+)[\'"]',
-    r'location\.href\s*=\s*[\'"]([^\'"]+)[\'"]',
-    r'location\.replace\(\s*[\'"]([^\'"]+)[\'"]',
-    r'location\.assign\(\s*[\'"]([^\'"]+)[\'"]',
+    r'(?:^|[;{}])\s*(?:window\.)?location(?:\.href)?\s*=\s*[\'"]([^\'"]+)[\'"]',
+    r'(?:^|[;{}])\s*(?:window\.)?location\.(?:replace|assign)\(\s*[\'"]([^\'"]+)[\'"]',
 ]
+JS_SCRIPT_TYPES = {
+    "",
+    "text/javascript",
+    "application/javascript",
+    "application/x-javascript",
+    "text/ecmascript",
+    "application/ecmascript",
+    "module",
+}
+JS_CONDITIONAL_OR_HANDLER_RE = re.compile(
+    r"\b(?:if\s*\(|else\b|addEventListener\s*\(|on(?:click|change|submit)\s*=|function\s+\w+\s*\()",
+    re.IGNORECASE,
+)
+MAX_META_REFRESH_SECONDS = 15
+MAX_REDIRECT_STUB_TEXT_CHARS = 500
 
 MODULE_NAME = "open_url"
 DEFAULT_MAX_CHARS = 15000
@@ -155,20 +168,65 @@ TRUNCATION_SUFFIX = "\n\n... [Content truncated]"
 log_manager = get_log_manager()
 
 
+def _resolve_redirect_url(base_url: str, raw_url: str) -> str | None:
+    candidate = raw_url.strip()
+    if not candidate or candidate.startswith("#") or "${" in candidate or "{{" in candidate:
+        return None
+    resolved = urllib.parse.urljoin(base_url, candidate)
+    parsed = urllib.parse.urlparse(resolved)
+    if parsed.scheme not in ("http", "https"):
+        return None
+    return resolved
+
+
 def detect_html_redirect(html: str, base_url: str) -> str | None:
     soup = BeautifulSoup(html, "html.parser")
 
     meta_refresh = soup.find("meta", attrs={"http-equiv": re.compile(r"refresh", re.IGNORECASE)})
     if meta_refresh:
         content = meta_refresh.get("content", "")
-        match = re.search(r'url\s*=\s*[\'"]?([^\'";]+)', content, re.IGNORECASE)
-        if match:
-            return urllib.parse.urljoin(base_url, match.group(1).strip())
+        if isinstance(content, list):
+            content = content[0] if content else ""
+        delay_match = re.match(r"^\s*(\d+)", content)
+        if not delay_match or int(delay_match.group(1)) <= MAX_META_REFRESH_SECONDS:
+            match = re.search(r'url\s*=\s*[\'"]?([^\'";]+)', content, re.IGNORECASE)
+            if match:
+                resolved = _resolve_redirect_url(base_url, match.group(1))
+                if resolved:
+                    return resolved
 
-    for pattern in JS_REDIRECT_PATTERNS:
-        match = re.search(pattern, html, re.IGNORECASE)
-        if match:
-            return urllib.parse.urljoin(base_url, match.group(1).strip())
+    scripts: list[str] = []
+    for tag in soup.find_all("script"):
+        if tag.get("src"):
+            continue
+        raw_type = tag.get("type") or ""
+        if isinstance(raw_type, list):
+            raw_type = raw_type[0] if raw_type else ""
+        script_type = raw_type.split(";")[0].strip().lower()
+        if script_type in JS_SCRIPT_TYPES:
+            script_body = tag.get_text()
+            if script_body and script_body.strip():
+                scripts.append(script_body)
+
+    if not scripts:
+        return None
+
+    for non_visible in soup(["script", "style", "noscript"]):
+        non_visible.decompose()
+    visible_text = soup.get_text(separator=" ", strip=True)
+    if len(visible_text) > MAX_REDIRECT_STUB_TEXT_CHARS:
+        return None
+
+    for script_body in scripts:
+        cleaned = re.sub(r"/\*[\s\S]*?\*/", "", script_body)
+        if JS_CONDITIONAL_OR_HANDLER_RE.search(cleaned):
+            continue
+        for pattern in JS_REDIRECT_PATTERNS:
+            match = re.search(pattern, cleaned, re.IGNORECASE | re.MULTILINE)
+            if match:
+                resolved = _resolve_redirect_url(base_url, match.group(1))
+                if resolved:
+                    return resolved
 
     return None
 
