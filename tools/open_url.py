@@ -160,12 +160,55 @@ JS_CONDITIONAL_OR_HANDLER_RE = re.compile(
 )
 MAX_META_REFRESH_SECONDS = 15
 MAX_REDIRECT_STUB_TEXT_CHARS = 500
+TEXT_MIME_TYPES = {
+    "application/json",
+    "application/xml",
+    "application/xhtml+xml",
+    "application/javascript",
+    "application/x-javascript",
+    "application/yaml",
+    "application/x-yaml",
+    "application/toml",
+}
+NON_TEXT_MIME_PREFIXES = ("image/", "audio/", "video/", "font/")
 
 MODULE_NAME = "open_url"
 DEFAULT_MAX_CHARS = 15000
 TRUNCATION_SUFFIX = "\n\n... [Content truncated]"
 
 log_manager = get_log_manager()
+
+
+def _is_text_content_type(mime_type: str) -> bool:
+    if not mime_type:
+        return True
+    if mime_type.startswith(NON_TEXT_MIME_PREFIXES):
+        return False
+    if mime_type.startswith("text/") or mime_type in TEXT_MIME_TYPES:
+        return True
+    return mime_type.endswith(("+json", "+xml"))
+
+
+def _extract_response_body(
+    response: requests.Response, mime_type: str
+) -> tuple[str, str]:
+    """Return (title, text) according to response MIME type."""
+    is_html = mime_type in ("text/html", "application/xhtml+xml") or (
+        not mime_type
+        and bool(re.search(r"<!doctype\s+html|<html\b", response.text[:1024], re.IGNORECASE))
+    )
+    if is_html:
+        soup = BeautifulSoup(response.text, "html.parser")
+        title = soup.title.string if soup.title else ""
+        return title or "", extract_text_from_html(response.text, max_chars=None)
+
+    if mime_type == "application/json" or mime_type.endswith("+json"):
+        try:
+            return "", json.dumps(response.json(), ensure_ascii=False, indent=2)
+        except Exception:
+            return "", response.text
+
+    return "", response.text
 
 
 def _resolve_redirect_url(base_url: str, raw_url: str) -> str | None:
@@ -536,18 +579,35 @@ def open_url(
                 return error_result
 
         final_url = response.url
+        mime_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
+        raw_content = getattr(response, "content", None)
+        is_binary_payload = isinstance(raw_content, bytes) and (
+            b"\x00" in raw_content[:1024]
+            or (not mime_type and raw_content.startswith(b"%PDF-"))
+        )
+        if not _is_text_content_type(mime_type) or is_binary_payload:
+            content_label = mime_type or "binary"
+            console.print(f"[yellow]Unsupported non-text content type:[/yellow] {content_label}")
+            result = {
+                "url": original_url,
+                "final_url": final_url,
+                "error": f"Unsupported non-text content type: {content_label}",
+                "content": "",
+                "status": "error",
+            }
+            _log(original_url, result)
+            return result
+
         final_domain = get_domain(final_url)
         final_domain_trusted = is_trusted_domain(final_domain)
         if final_domain_trusted:
             console.print(f"[green]Domain is trusted:[/green] {final_domain}")
 
-        soup = BeautifulSoup(response.text, "html.parser")
-        title = soup.title.string if soup.title else ""
-        clean_text = extract_text_from_html(response.text, max_chars=None)
+        title, text = _extract_response_body(response, mime_type)
 
         suspicious_score, score_details = calculate_suspicious_score(
-            title=title or "",
-            snippet=clean_text,
+            title=title,
+            snippet=text,
             url=final_url,
             domain=final_domain,
             original_url=original_url,
@@ -582,17 +642,6 @@ def open_url(
             )
         else:
             console.print(f"[green]Page appears safe:[/green] Score {suspicious_score}")
-
-        ctype = response.headers.get("content-type", "").lower()
-        if "text/html" in ctype:
-            text = clean_text
-        elif "application/json" in ctype:
-            try:
-                text = json.dumps(response.json(), ensure_ascii=False, indent=2)
-            except Exception:
-                text = response.text
-        else:
-            text = response.text
 
         text = _truncate_text(text, max_chars)
 
