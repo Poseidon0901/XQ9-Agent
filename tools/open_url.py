@@ -460,19 +460,28 @@ def extract_text_from_html(
     return text
 
 
+def _quote_preserving_percent(text: str, safe: str) -> str:
+    parts = re.split(r"(%[0-9A-Fa-f]{2})", text)
+    return "".join(
+        part if re.fullmatch(r"%[0-9A-Fa-f]{2}", part) else urllib.parse.quote(part, safe=safe)
+        for part in parts
+    )
+
+
 def _fix_wikipedia_url(url: str, console: Console) -> str:
-    if "zh.wikipedia.org" not in url and "en.wikipedia.org" not in url:
-        return url
     try:
         parsed = urllib.parse.urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if host != "wikipedia.org" and not host.endswith(".wikipedia.org"):
+            return url
         match = re.search(r"^/wiki/(.+)$", parsed.path)
         if not match:
             return url
         title = match.group(1)
-        if re.match(r"^[A-Za-z0-9_%\-]+$", title):
+        encoded = _quote_preserving_percent(title, safe="_()-.:/,")
+        if encoded == title:
             return url
-        encoded = urllib.parse.quote(title, safe="_()/")
-        fixed = f"{parsed.scheme}://{parsed.netloc}/wiki/{encoded}"
+        fixed = urllib.parse.urlunparse(parsed._replace(path=f"/wiki/{encoded}"))
         console.print(f"[dim]URL fixed:[/dim] {fixed}")
         return fixed
     except Exception as e:
