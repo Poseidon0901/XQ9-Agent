@@ -370,6 +370,56 @@ def _fix_wikipedia_url(url: str, console: Console) -> str:
         return url
 
 
+def _fetch_response(
+    session: requests.Session,
+    target_url: str,
+    original_url: str,
+    console: Console,
+) -> tuple[requests.Response | None, dict | None]:
+    """Fetch a URL and return (response, None), or (None, error_result) on failure."""
+    try:
+        response = session.get(target_url, timeout=15, allow_redirects=True)
+    except requests.exceptions.TooManyRedirects:
+        console.print("[red]Too many redirects[/red]")
+        result = {
+            "url": original_url,
+            "error": "Too many redirects",
+            "content": "",
+            "status": "error",
+        }
+        _log(original_url, result)
+        return None, result
+
+    if response.status_code >= 400:
+        if _detect_challenge(response.text, response.status_code):
+            console.print(
+                f"[red]Blocked by anti-bot challenge[/red] (HTTP {response.status_code})"
+            )
+            result = {
+                "url": original_url,
+                "final_url": response.url,
+                "error": "Blocked by anti-bot JS challenge (Cloudflare-like). "
+                "Try an alternative source; retrying the same URL will not help.",
+                "content": "",
+                "status": "blocked",
+            }
+            _log(original_url, result)
+            return None, result
+
+        console.print(f"[red]HTTP {response.status_code}:[/red] {response.text[:100]}")
+        result = {
+            "url": original_url,
+            "final_url": response.url,
+            "error": f"HTTP {response.status_code}: {response.text[:200]}",
+            "content": "",
+            "status": "error",
+        }
+        _log(original_url, result)
+        return None, result
+
+    return response, None
+
+
 def open_url(
     url: str,
     console: Console,
@@ -387,45 +437,9 @@ def open_url(
         session = requests.Session(impersonate="chrome120")
         session.max_redirects = MAX_REDIRECTS
 
-        try:
-            response = session.get(url, timeout=15, allow_redirects=True)
-        except requests.exceptions.TooManyRedirects:
-            console.print("[red]Too many redirects[/red]")
-            result = {
-                "url": original_url,
-                "error": "Too many redirects",
-                "content": "",
-                "status": "error",
-            }
-            _log(original_url, result)
-            return result
-
-        if response.status_code >= 400:
-            if _detect_challenge(response.text, response.status_code):
-                console.print(
-                    f"[red]Blocked by anti-bot challenge[/red] (HTTP {response.status_code})"
-                )
-                result = {
-                    "url": original_url,
-                    "final_url": response.url,
-                    "error": "Blocked by anti-bot JS challenge (Cloudflare-like). "
-                    "Try an alternative source; retrying the same URL will not help.",
-                    "content": "",
-                    "status": "blocked",
-                }
-                _log(original_url, result)
-                return result
-
-            console.print(f"[red]HTTP {response.status_code}:[/red] {response.text[:100]}")
-            result = {
-                "url": original_url,
-                "final_url": response.url,
-                "error": f"HTTP {response.status_code}: {response.text[:200]}",
-                "content": "",
-                "status": "error",
-            }
-            _log(original_url, result)
-            return result
+        response, error_result = _fetch_response(session, url, original_url, console)
+        if error_result is not None:
+            return error_result
 
         final_url = response.url
         if final_url != url:
@@ -448,28 +462,11 @@ def open_url(
             console.print(f"[dim]HTML redirect detected:[/dim] {response.url} → {redirect_url}")
             redirect_chain.append(redirect_url)
 
-            try:
-                response = session.get(redirect_url, timeout=15, allow_redirects=True)
-            except requests.exceptions.TooManyRedirects:
-                console.print("[red]Too many redirects[/red]")
-                break
-
-            if response.status_code >= 400:
-                if _detect_challenge(response.text, response.status_code):
-                    console.print(
-                        f"[red]Blocked by anti-bot challenge[/red] (HTTP {response.status_code})"
-                    )
-                    result = {
-                        "url": original_url,
-                        "final_url": response.url,
-                        "error": "Blocked by anti-bot JS challenge (Cloudflare-like). "
-                        "Try an alternative source.",
-                        "content": "",
-                        "status": "blocked",
-                    }
-                    _log(original_url, result)
-                    return result
-                break
+            response, error_result = _fetch_response(
+                session, redirect_url, original_url, console
+            )
+            if error_result is not None:
+                return error_result
 
         final_url = response.url
         final_domain = get_domain(final_url)
