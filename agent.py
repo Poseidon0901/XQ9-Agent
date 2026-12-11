@@ -2,7 +2,7 @@ import io
 import json
 import re
 import sys
-from pathlib import Path
+from jinja2 import Environment, FileSystemLoader
 
 from openai import OpenAI
 from rich.console import Console
@@ -45,18 +45,14 @@ class App:
         self.tool_handler = ToolHandler(self)
         self.command_handler = CommandHandler(self)
 
-        self.system_message_zh_tw = Path("prompts/system_prompt_zh_tw.md").read_text(
-            encoding="utf-8"
+        self.jinja_env = Environment(
+            loader=FileSystemLoader("prompts"),
+            autoescape=False,
+            trim_blocks=True,
+            lstrip_blocks=True,
         )
-        self.system_message_en_us = Path("prompts/system_prompt_en_us.md").read_text(
-            encoding="utf-8"
-        )
-        self.system_message_zh_tw_no_tools = Path(
-            "prompts/system_prompt_zh_tw_no_tools.md"
-        ).read_text(encoding="utf-8")
-        self.system_message_en_us_no_tools = Path(
-            "prompts/system_prompt_en_us_no_tools.md"
-        ).read_text(encoding="utf-8")
+        self.system_template = self.jinja_env.get_template("system_prompt.j2")
+        self.system_message_pending = False
         self.system_message_pending = False
 
         self.messages = []
@@ -80,15 +76,11 @@ class App:
         lines = text.split("\n")
         return "\n".join(f"> {line}" if line else ">" for line in lines)
 
-    def get_system_prompt(self, is_chinese_present: bool):
-        if self.use_tools:
-            return self.system_message_zh_tw if is_chinese_present else self.system_message_en_us
-        else:
-            return (
-                self.system_message_zh_tw_no_tools
-                if is_chinese_present
-                else self.system_message_en_us_no_tools
-            )
+    def get_system_prompt(self, is_chinese_present: bool) -> str:
+        return self.system_template.render(
+            lang="zh_tw" if is_chinese_present else "en_us",
+            use_tools=self.use_tools,
+        ).strip()
 
     def update_system_prompt(self, is_chinese_present: bool):
         system_prompt = self.get_system_prompt(is_chinese_present)
