@@ -107,8 +107,6 @@ SUSPICIOUS_DOMAINS = {
     "parklogic.com": 20,
     "domainparkingserver.com": 20,
     "parkingpage.com": 18,
-    "godaddy.com": 15,
-    "namecheap.com": 12,
     "afternic.com": 18,
     "dan.com": 18,
     "sedo.com": 18,
@@ -119,12 +117,24 @@ SUSPICIOUS_DOMAINS = {
     "domainmarket.com": 18,
     "buydomains.com": 18,
     "hugedomains.com": 18,
-    "namebright.com": 15,
-    "epik.com": 15,
-    "dynadot.com": 15,
     "googlesyndication.com": 10,
     "doubleclick.net": 10,
 }
+
+REGISTRAR_DOMAINS = {
+    "godaddy.com": 15,
+    "namecheap.com": 12,
+    "namebright.com": 15,
+    "epik.com": 15,
+    "dynadot.com": 15,
+}
+
+URL_SUSPICIOUS_PATTERNS = (
+    (r"parking", 5),
+    (r"forsale", 8),
+    (r"buydomain", 8),
+    (r"domainsale", 8),
+)
 
 SUSPICIOUS_THRESHOLD = 25
 TRUSTED_SUSPICIOUS_THRESHOLD = 50
@@ -199,8 +209,8 @@ def _extract_response_body(
     )
     if is_html:
         soup = BeautifulSoup(response.text, "html.parser")
-        title = soup.title.string if soup.title else ""
-        return title or "", extract_text_from_html(response.text, max_chars=None)
+        title = " ".join(soup.title.get_text(" ", strip=True).split()) if soup.title else ""
+        return title, extract_text_from_html(response.text, max_chars=None)
 
     if mime_type == "application/json" or mime_type.endswith("+json"):
         try:
@@ -289,6 +299,27 @@ def is_trusted_domain(domain: str) -> bool:
     return False
 
 
+def _match_domain_score(
+    domain_lower: str, mapping: dict[str, int]
+) -> tuple[str, int] | None:
+    for candidate, score in mapping.items():
+        if domain_lower == candidate or domain_lower.endswith(f".{candidate}"):
+            return candidate, score
+    return None
+
+
+def _best_pattern_match(
+    text: str,
+    patterns: dict[str, int] | tuple[tuple[str, int], ...],
+) -> tuple[str, int] | None:
+    items = patterns.items() if isinstance(patterns, dict) else patterns
+    best: tuple[str, int] | None = None
+    for pattern, score in items:
+        if re.search(pattern, text) and (best is None or score > best[1]):
+            best = (pattern, score)
+    return best
+
+
 def calculate_suspicious_score(
     title: str,
     snippet: str,
@@ -313,68 +344,66 @@ def calculate_suspicious_score(
         total_score -= 10
         details.append(f"Trusted domain '{domain}': -10")
 
-    sale_provider = None
-    for sale_domain, score in DOMAIN_SALE_PATTERNS.items():
-        if domain_lower == sale_domain or domain_lower.endswith(f".{sale_domain}"):
-            sale_provider = sale_domain
-            total_score += score
-            details.append(f"Domain sale provider '{sale_domain}': +{score}")
-            break
-
-    if sale_provider is None:
-        for suspicious_domain, score in SUSPICIOUS_DOMAINS.items():
-            if domain_lower == suspicious_domain or domain_lower.endswith(f".{suspicious_domain}"):
-                total_score += score
-                details.append(
-                    f"Suspicious domain '{domain}' matches '{suspicious_domain}': +{score}"
-                )
-                break
+    sale_match = _match_domain_score(domain_lower, DOMAIN_SALE_PATTERNS)
+    suspicious_match = (
+        None if sale_match is not None else _match_domain_score(domain_lower, SUSPICIOUS_DOMAINS)
+    )
+    if sale_match is not None:
+        sale_domain, score = sale_match
+        total_score += score
+        details.append(f"Domain sale provider '{sale_domain}': +{score}")
+    elif suspicious_match is not None:
+        suspicious_domain, score = suspicious_match
+        total_score += score
+        details.append(f"Suspicious domain '{domain}' matches '{suspicious_domain}': +{score}")
 
     if original_domain != domain_lower:
-        redirected_to_sale = any(
-            domain_lower == sd or domain_lower.endswith(f".{sd}") for sd in DOMAIN_SALE_PATTERNS
-        )
-        redirected_to_suspicious = not redirected_to_sale and any(
-            domain_lower == sd or domain_lower.endswith(f".{sd}") for sd in SUSPICIOUS_DOMAINS
-        )
-        if redirected_to_sale:
+        if sale_match is not None:
             total_score += REDIRECT_SALE_SCORE
             details.append(
                 f"Redirected from '{original_domain}' to domain-sale provider "
                 f"'{domain_lower}': +{REDIRECT_SALE_SCORE}"
             )
-        elif redirected_to_suspicious:
+        elif suspicious_match is not None:
             total_score += REDIRECT_SALE_SCORE
             details.append(
                 f"Redirected from '{original_domain}' to suspicious domain "
                 f"'{domain_lower}': +{REDIRECT_SALE_SCORE}"
             )
+        else:
+            registrar_match = _match_domain_score(domain_lower, REGISTRAR_DOMAINS)
+            if registrar_match is not None:
+                reg_domain, reg_score = registrar_match
+                same_registrar = (
+                    original_domain == reg_domain
+                    or original_domain.endswith(f".{reg_domain}")
+                )
+                if not same_registrar:
+                    total_score += reg_score + REDIRECT_SALE_SCORE
+                    details.append(
+                        f"Redirected from '{original_domain}' to registrar "
+                        f"'{domain_lower}': +{reg_score + REDIRECT_SALE_SCORE}"
+                    )
 
     if title:
-        for pattern, score in TITLE_SUSPICIOUS_PATTERNS.items():
-            if re.search(pattern, title):
-                total_score += score
-                details.append(f"Title pattern '{pattern}': +{score}")
-                break
+        title_match = _best_pattern_match(title, TITLE_SUSPICIOUS_PATTERNS)
+        if title_match is not None:
+            pattern, score = title_match
+            total_score += score
+            details.append(f"Title pattern '{pattern}': +{score}")
 
     if snippet:
-        preview = snippet[:5000]
-        for pattern, score in CONTENT_SUSPICIOUS_PATTERNS.items():
-            if re.search(pattern, preview):
-                total_score += score
-                details.append(f"Content pattern '{pattern}': +{score}")
-                break
-
-    for pattern, score in (
-        (r"parking", 5),
-        (r"forsale", 8),
-        (r"buydomain", 8),
-        (r"domainsale", 8),
-    ):
-        if re.search(pattern, url_lower):
+        content_match = _best_pattern_match(snippet[:5000], CONTENT_SUSPICIOUS_PATTERNS)
+        if content_match is not None:
+            pattern, score = content_match
             total_score += score
-            details.append(f"URL pattern '{pattern}': +{score}")
-            break
+            details.append(f"Content pattern '{pattern}': +{score}")
+
+    url_match = _best_pattern_match(url_lower, URL_SUSPICIOUS_PATTERNS)
+    if url_match is not None:
+        pattern, score = url_match
+        total_score += score
+        details.append(f"URL pattern '{pattern}': +{score}")
 
     if title:
         if len(title) < 10:
@@ -552,6 +581,7 @@ def open_url(
         console.print(f"[dim]Original: {original_url}[/dim]")
         console.print(f"[dim]Fixed: {url}[/dim]")
 
+    session: requests.Session | None = None
     try:
         session = requests.Session(impersonate="chrome120")
         session.max_redirects = MAX_REDIRECTS
@@ -675,3 +705,6 @@ def open_url(
         result = {"url": original_url, "error": str(e), "content": "", "status": "error"}
         _log(original_url, result)
         return result
+    finally:
+        if session is not None:
+            session.close()
